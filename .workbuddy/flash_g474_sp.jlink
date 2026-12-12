@@ -1,0 +1,8 @@
+si SWD
+speed 4000
+device STM32G474VE
+halt
+loadfile DMG474_SP.elf
+r
+g
+q
