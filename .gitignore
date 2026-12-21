@@ -1,0 +1,20 @@
+# IDE & OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Python & PyInstaller
+__pycache__/
+*.py[cod]
+.venv/
+GUI/build/
+GUI/dist/
+GUI/evidence/
+*.bak
+turntable-*.jsonl
+
+# Firmware CMake builds
+Controller/build/
+Controller/cmake-build-*/
+*.log

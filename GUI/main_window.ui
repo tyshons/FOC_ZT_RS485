@@ -1,0 +1,512 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>TrackingTurntableUI</class>
+ <widget class="QMainWindow" name="TrackingTurntableUI">
+  <property name="geometry">
+   <rect>
+    <x>0</x>
+    <y>0</y>
+    <width>1377</width>
+    <height>878</height>
+   </rect>
+  </property>
+  <property name="windowTitle">
+   <string>光电跟踪转台控制系统 V2.0 - 目标设定与波形分析</string>
+  </property>
+  <widget class="QWidget" name="centralwidget">
+   <layout class="QGridLayout" name="gridLayout_3">
+    <item row="0" column="0">
+     <layout class="QGridLayout" name="gridLayout_4">
+      <item row="0" column="1">
+       <layout class="QVBoxLayout" name="rightPanelLayout">
+        <item>
+         <widget class="QGroupBox" name="groupBox_telemetry">
+          <property name="title">
+           <string>转台姿态 (Telemetry)</string>
+          </property>
+          <widget class="QLCDNumber" name="lcd_az">
+           <property name="geometry">
+            <rect>
+             <x>80</x>
+             <y>60</y>
+             <width>131</width>
+             <height>71</height>
+            </rect>
+           </property>
+           <property name="digitCount">
+            <number>6</number>
+           </property>
+           <property name="segmentStyle">
+            <enum>QLCDNumber::Flat</enum>
+           </property>
+          </widget>
+          <widget class="QLCDNumber" name="lcd_el">
+           <property name="geometry">
+            <rect>
+             <x>360</x>
+             <y>60</y>
+             <width>131</width>
+             <height>71</height>
+            </rect>
+           </property>
+           <property name="digitCount">
+            <number>6</number>
+           </property>
+           <property name="segmentStyle">
+            <enum>QLCDNumber::Flat</enum>
+           </property>
+          </widget>
+          <widget class="QGroupBox" name="groupBox_setpoint">
+           <property name="geometry">
+            <rect>
+             <x>0</x>
+             <y>140</y>
+             <width>621</width>
+             <height>121</height>
+            </rect>
+           </property>
+           <property name="title">
+            <string>伺服功能项</string>
+           </property>
+           <layout class="QGridLayout" name="gridLayout_2">
+            <item row="2" column="1">
+             <widget class="QPushButton" name="mianban2">
+              <property name="text">
+               <string>参数设置面板</string>
+              </property>
+             </widget>
+            </item>
+            <item row="0" column="0">
+             <widget class="QLabel" name="label_3">
+              <property name="text">
+               <string>期望AZ（°）</string>
+              </property>
+              <property name="alignment">
+               <set>Qt::AlignCenter</set>
+              </property>
+             </widget>
+            </item>
+            <item row="0" column="1">
+             <widget class="QLabel" name="label_4">
+              <property name="text">
+               <string>期望EL(°)</string>
+              </property>
+              <property name="alignment">
+               <set>Qt::AlignCenter</set>
+              </property>
+             </widget>
+            </item>
+            <item row="0" column="2">
+             <widget class="QLabel" name="label_manual_speed">
+              <property name="text">
+               <string>手动速度(°/次)</string>
+              </property>
+              <property name="alignment">
+               <set>Qt::AlignCenter</set>
+              </property>
+             </widget>
+            </item>
+            <item row="0" column="3">
+             <widget class="QLabel" name="label_speed_target">
+              <property name="text">
+               <string>方位速度(RPM)</string>
+              </property>
+              <property name="alignment">
+               <set>Qt::AlignCenter</set>
+              </property>
+             </widget>
+            </item>
+            <item row="1" column="0">
+             <widget class="QLineEdit" name="input_az_target">
+              <property name="text">
+               <string>0.0</string>
+              </property>
+             </widget>
+            </item>
+            <item row="2" column="0">
+             <widget class="QPushButton" name="btn_send_target">
+              <property name="text">
+               <string>发送角度指令</string>
+              </property>
+             </widget>
+            </item>
+            <item row="1" column="1">
+             <widget class="QLineEdit" name="input_el_target">
+              <property name="text">
+               <string>0.0</string>
+              </property>
+             </widget>
+            </item>
+            <item row="1" column="2">
+             <widget class="QDoubleSpinBox" name="input_manual_speed">
+              <property name="decimals">
+               <number>1</number>
+              </property>
+              <property name="minimum">
+               <double>0.100000000000000</double>
+              </property>
+              <property name="maximum">
+               <double>90.000000000000000</double>
+              </property>
+              <property name="singleStep">
+               <double>1.000000000000000</double>
+              </property>
+              <property name="value">
+               <double>5.000000000000000</double>
+              </property>
+              <property name="suffix">
+               <string> °/次</string>
+              </property>
+             </widget>
+            </item>
+            <item row="1" column="3">
+             <widget class="QDoubleSpinBox" name="input_speed_target">
+              <property name="decimals">
+               <number>1</number>
+              </property>
+              <property name="minimum">
+               <double>-800.000000000000000</double>
+              </property>
+              <property name="maximum">
+               <double>800.000000000000000</double>
+              </property>
+              <property name="singleStep">
+               <double>1.000000000000000</double>
+              </property>
+              <property name="suffix">
+               <string> RPM</string>
+              </property>
+             </widget>
+            </item>
+             <item row="2" column="3">
+              <widget class="QPushButton" name="btn_send_speed">
+               <property name="text">
+                <string>发送速度指令</string>
+               </property>
+              </widget>
+             </item>
+             <item row="2" column="2">
+              <widget class="QPushButton" name="btn_sync_target">
+               <property name="text">
+                <string>同步期望角度</string>
+               </property>
+              </widget>
+             </item>
+            </layout>
+          </widget>
+          <widget class="QGroupBox" name="groupBox_comm">
+           <property name="geometry">
+            <rect>
+             <x>0</x>
+             <y>400</y>
+             <width>621</width>
+             <height>131</height>
+            </rect>
+           </property>
+           <property name="title">
+            <string>通讯与日志</string>
+           </property>
+           <widget class="QPushButton" name="btn_connect">
+            <property name="geometry">
+             <rect>
+              <x>180</x>
+              <y>30</y>
+              <width>93</width>
+              <height>31</height>
+             </rect>
+            </property>
+            <property name="text">
+             <string>连接设备</string>
+            </property>
+           </widget>
+           <widget class="QLabel" name="label_port">
+            <property name="geometry">
+             <rect>
+              <x>0</x>
+              <y>30</y>
+              <width>38</width>
+              <height>31</height>
+             </rect>
+            </property>
+            <property name="text">
+             <string>端口:</string>
+            </property>
+           </widget>
+           <widget class="QTextEdit" name="log_text">
+            <property name="geometry">
+             <rect>
+              <x>0</x>
+              <y>80</y>
+              <width>621</width>
+              <height>51</height>
+             </rect>
+            </property>
+           </widget>
+           <widget class="QPushButton" name="off">
+            <property name="geometry">
+             <rect>
+              <x>400</x>
+              <y>50</y>
+              <width>93</width>
+              <height>31</height>
+             </rect>
+            </property>
+            <property name="text">
+             <string>停机俯仰</string>
+            </property>
+           </widget>
+           <widget class="QComboBox" name="combo_port">
+            <property name="geometry">
+             <rect>
+              <x>50</x>
+              <y>30</y>
+              <width>62</width>
+              <height>31</height>
+             </rect>
+            </property>
+            <item>
+             <property name="text">
+              <string>COM1</string>
+             </property>
+            </item>
+            <item>
+             <property name="text">
+              <string>COM3</string>
+             </property>
+            </item>
+            <item>
+             <property name="text">
+              <string>COM5</string>
+             </property>
+            </item>
+           </widget>
+           <widget class="QPushButton" name="start">
+            <property name="geometry">
+             <rect>
+              <x>510</x>
+              <y>50</y>
+              <width>93</width>
+              <height>31</height>
+             </rect>
+            </property>
+            <property name="text">
+             <string>开机俯仰</string>
+            </property>
+           </widget>
+           <widget class="QPushButton" name="upget">
+            <property name="geometry">
+             <rect>
+              <x>120</x>
+              <y>30</y>
+              <width>51</width>
+              <height>31</height>
+             </rect>
+            </property>
+            <property name="text">
+             <string>刷新</string>
+            </property>
+           </widget>
+           <widget class="QPushButton" name="start_2">
+            <property name="geometry">
+             <rect>
+              <x>510</x>
+              <y>10</y>
+              <width>93</width>
+              <height>31</height>
+             </rect>
+            </property>
+            <property name="text">
+             <string>开机方位</string>
+            </property>
+           </widget>
+           <widget class="QPushButton" name="off_2">
+            <property name="geometry">
+             <rect>
+              <x>400</x>
+              <y>10</y>
+              <width>93</width>
+              <height>31</height>
+             </rect>
+            </property>
+            <property name="text">
+             <string>停机方位</string>
+            </property>
+           </widget>
+          </widget>
+          <widget class="QGroupBox" name="groupBox">
+           <property name="geometry">
+            <rect>
+             <x>0</x>
+             <y>330</y>
+             <width>621</width>
+             <height>61</height>
+            </rect>
+           </property>
+           <property name="title">
+            <string>模式选择</string>
+           </property>
+           <layout class="QGridLayout" name="gridLayout">
+            <item row="0" column="0">
+             <widget class="QPushButton" name="video">
+              <property name="text">
+               <string>目标跟踪模式</string>
+              </property>
+             </widget>
+            </item>
+            <item row="0" column="1">
+             <widget class="QPushButton" name="reset">
+              <property name="text">
+               <string>伺服控制模式</string>
+              </property>
+             </widget>
+            </item>
+            <item row="0" column="2">
+             <widget class="QPushButton" name="sweep">
+              <property name="text">
+               <string>扫频模式</string>
+              </property>
+             </widget>
+            </item>
+           </layout>
+          </widget>
+          <widget class="QLabel" name="label">
+           <property name="geometry">
+            <rect>
+             <x>90</x>
+             <y>30</y>
+             <width>121</width>
+             <height>20</height>
+            </rect>
+           </property>
+           <property name="text">
+            <string>实际方位角(AZ)</string>
+           </property>
+          </widget>
+          <widget class="QLabel" name="label_2">
+           <property name="geometry">
+            <rect>
+             <x>380</x>
+             <y>30</y>
+             <width>111</width>
+             <height>20</height>
+            </rect>
+           </property>
+           <property name="text">
+            <string>实际俯仰角(EL)</string>
+           </property>
+          </widget>
+          <widget class="QGroupBox" name="groupBox_2">
+           <property name="geometry">
+            <rect>
+             <x>0</x>
+             <y>260</y>
+             <width>621</width>
+             <height>61</height>
+            </rect>
+           </property>
+           <property name="title">
+            <string>跟踪功能项</string>
+           </property>
+           <widget class="QPushButton" name="video1">
+            <property name="geometry">
+             <rect>
+              <x>20</x>
+              <y>20</y>
+              <width>93</width>
+              <height>28</height>
+             </rect>
+            </property>
+            <property name="text">
+             <string>可见光</string>
+            </property>
+           </widget>
+           <widget class="QPushButton" name="video2">
+            <property name="geometry">
+             <rect>
+              <x>120</x>
+              <y>20</y>
+              <width>93</width>
+              <height>28</height>
+             </rect>
+            </property>
+            <property name="text">
+             <string>红外</string>
+            </property>
+           </widget>
+           <widget class="QPushButton" name="video3">
+            <property name="geometry">
+             <rect>
+              <x>220</x>
+              <y>20</y>
+              <width>93</width>
+              <height>28</height>
+             </rect>
+            </property>
+            <property name="text">
+             <string>激光测距</string>
+            </property>
+           </widget>
+          </widget>
+          <zorder>groupBox</zorder>
+          <zorder>lcd_az</zorder>
+          <zorder>lcd_el</zorder>
+          <zorder>groupBox_setpoint</zorder>
+          <zorder>groupBox_comm</zorder>
+          <zorder>label</zorder>
+          <zorder>label_2</zorder>
+          <zorder>groupBox_2</zorder>
+         </widget>
+        </item>
+       </layout>
+      </item>
+      <item row="0" column="0">
+       <widget class="QGroupBox" name="groupBox_video">
+        <property name="title">
+         <string>实时视频流</string>
+        </property>
+        <layout class="QGridLayout" name="gridLayout_5">
+         <item row="0" column="0">
+          <widget class="QLabel" name="video_frame">
+           <property name="minimumSize">
+            <size>
+             <width>540</width>
+             <height>420</height>
+            </size>
+           </property>
+           <property name="styleSheet">
+            <string/>
+           </property>
+           <property name="text">
+            <string>无视频信号 / 目标锁定中</string>
+           </property>
+           <property name="alignment">
+            <set>Qt::AlignCenter</set>
+           </property>
+           <property name="wordWrap">
+            <bool>true</bool>
+           </property>
+          </widget>
+         </item>
+        </layout>
+       </widget>
+      </item>
+     </layout>
+    </item>
+    <item row="1" column="0">
+     <widget class="QGroupBox" name="groupBox_plot">
+      <property name="title">
+       <string>角度跟踪波形 (Tracking Plot)</string>
+      </property>
+      <layout class="QVBoxLayout" name="plotLayout">
+       <item>
+        <widget class="QWidget" name="widget" native="true"/>
+       </item>
+      </layout>
+     </widget>
+    </item>
+   </layout>
+  </widget>
+ </widget>
+ <resources/>
+ <connections/>
+</ui>
