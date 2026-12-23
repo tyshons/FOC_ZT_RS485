@@ -9,7 +9,7 @@ __pycache__/
 *.py[cod]
 .venv/
 GUI/build/
-GUI/dist/*
+GUI/dist/
 GUI/evidence/
 /archives/*.zip
 *.bak
