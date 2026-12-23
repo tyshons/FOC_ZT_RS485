@@ -1,0 +1,2 @@
+GUI/dist/turntable_control.exe filter=lfs diff=lfs merge=lfs -text
+Controller/firmware/uart4/*.hex binary

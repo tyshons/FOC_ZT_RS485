@@ -2,6 +2,7 @@
 .venv/
 __pycache__/
 build/
-dist/
+dist/*
+!dist/turntable_control.exe
 *.bak
 turntable-*.jsonl

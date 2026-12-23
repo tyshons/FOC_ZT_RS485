@@ -292,8 +292,17 @@ int main(void)
     Protocol_PutU16(track->data + 3, 12);
     Protocol_PutU16(track->data + 5, (uint16_t)-9);
     Legacy_Finish(track->data, TT_TRACK_FRAME_SIZE);
-    track->size = TT_TRACK_FRAME_SIZE;
+    /* Drop noise and a bad checksum before accepting the next good frame. */
+    memcpy(track->data + TT_TRACK_FRAME_SIZE, track->data, TT_TRACK_FRAME_SIZE);
+    track->data[7] ^= 1;
+    memmove(track->data + 1, track->data, 2 * TT_TRACK_FRAME_SIZE);
+    track->data[0] = 0x55;
+    track->size = 1 + 2 * TT_TRACK_FRAME_SIZE;
     run(90);
+    assert(tracking_diag.bytes == 21 && tracking_diag.valid_frames == 1);
+    assert(tracking_diag.invalid_frames == 1 && tracking_diag.rx_errors == 0);
+    assert(tracking_diag.x == 12 && tracking_diag.y == -9);
+    assert(tracking_diag.last_byte_ms == tracking_diag.last_valid_ms);
     assert(tracked[AXIS_SP] == 12 && tracked[AXIS_FY] == -9);
 
     connected[AXIS_FY] = false;

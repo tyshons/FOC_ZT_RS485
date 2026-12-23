@@ -7,6 +7,14 @@
 
 enum { PORT_HOST, PORT_TRACK, PORT_BUS, PORT_COUNT };
 
+/* Read-only observation via SWD. Counts wrap modulo 2^32. */
+typedef struct {
+    uint32_t bytes, valid_frames, invalid_frames, rx_errors;
+    uint32_t last_byte_ms, last_valid_ms;
+    int16_t x, y;
+} TrackingDiagnostics;
+extern volatile TrackingDiagnostics tracking_diag;
+
 void Master_Init(void);
 void Master_Task(void);
 

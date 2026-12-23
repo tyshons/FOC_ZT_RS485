@@ -172,25 +172,25 @@ LegacyParseResult Legacy_ParseIdle(LegacyParser *parser, uint32_t now, LegacyCom
     return TT_PARSE_WAIT;
 }
 
-bool Legacy_ParseTracking(LegacyParser *parser, uint8_t byte, uint32_t now, int16_t error[2])
+LegacyParseResult Legacy_ParseTracking(LegacyParser *parser, uint8_t byte, uint32_t now, int16_t error[2])
 {
     if ((uint32_t)(now - parser->last_byte_ms) >= LEGACY_IDLE_MS) {
         parser->size = 0;
     }
     parser->last_byte_ms = now;
     if (!accept_header(parser, byte)) {
-        return false;
+        return TT_PARSE_WAIT;
     }
     parser->data[parser->size++] = byte;
     if (parser->size != TT_TRACK_FRAME_SIZE) {
-        return false;
+        return TT_PARSE_WAIT;
     }
     parser->size = 0;
     if ((parser->data[2] != TT_MODE_TRACK) || !Legacy_Valid(parser->data, TT_TRACK_FRAME_SIZE)) {
         (void)accept_header(parser, byte);
-        return false;
+        return TT_PARSE_INVALID;
     }
     error[AXIS_SP] = (int16_t)Protocol_GetU16(parser->data + 3);
     error[AXIS_FY] = (int16_t)Protocol_GetU16(parser->data + 5);
-    return true;
+    return TT_PARSE_COMMAND;
 }

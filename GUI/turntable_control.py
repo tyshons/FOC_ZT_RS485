@@ -14,6 +14,7 @@ import sys
 import time
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import numpy as np
 import pyqtgraph as pg
@@ -181,6 +182,8 @@ class MainWindow(QMainWindow):
 
         # Video & UDP ROI
         self.video_worker = None
+        self._last_video_error = None
+        self._close_after_video = False
         self.video_board_ip = None
         self.video_udp_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 
@@ -556,16 +559,16 @@ class MainWindow(QMainWindow):
             hdr.addWidget(btn)
         self.btn_vis.setChecked(True)
 
-        self.btn_clear_roi = QPushButton("清除目标", card)
-        self.btn_clear_roi.setProperty("variant", "ghost")
-        self.btn_clear_roi.clicked.connect(self._clear_roi)
-        hdr.addWidget(self.btn_clear_roi)
-
         self.btn_video_cfg = QPushButton("视频源 ▾", card)
         self.btn_video_cfg.setCheckable(True)
         self.btn_video_cfg.setProperty("variant", "ghost")
         self.btn_video_cfg.toggled.connect(self._toggle_video_cfg_bar)
         hdr.addWidget(self.btn_video_cfg)
+
+        self.btn_video_conn = QPushButton("连接视频", card)
+        self.btn_video_conn.setProperty("variant", "primary")
+        self.btn_video_conn.clicked.connect(self._toggle_video_stream)
+        hdr.addWidget(self.btn_video_conn)
         layout.addLayout(hdr)
 
         # Collapsible RK3588 video stream settings bar
@@ -575,6 +578,8 @@ class MainWindow(QMainWindow):
         cfg_layout.setSpacing(8)
         cfg_layout.addWidget(QLabel("RK3588 IP:"))
         self.input_video_ip = QLineEdit("192.168.110.68", self.video_cfg_bar)
+        self.input_video_ip.setPlaceholderText("IPv4 或完整视频流 URL")
+        self.input_video_ip.setToolTip("仅输入 IP 时使用视频端口和 /stream.mjpg，完整 URL 使用自带端口")
         self.input_video_ip.setMinimumWidth(130)
         cfg_layout.addWidget(self.input_video_ip, 1)
         cfg_layout.addWidget(QLabel("视频端口:"))
@@ -587,16 +592,46 @@ class MainWindow(QMainWindow):
         self.spin_ctrl_port.setRange(1, 65535)
         self.spin_ctrl_port.setValue(12345)
         cfg_layout.addWidget(self.spin_ctrl_port)
-        self.btn_video_conn = QPushButton("连接视频流", self.video_cfg_bar)
-        self.btn_video_conn.setProperty("variant", "primary")
-        self.btn_video_conn.clicked.connect(self._toggle_video_stream)
-        cfg_layout.addWidget(self.btn_video_conn)
         self.video_cfg_bar.setVisible(False)
         layout.addWidget(self.video_cfg_bar)
 
         self.video_canvas = SmartVideoCanvas(card)
         self.video_canvas.roi_selected.connect(self._on_roi_selected)
         layout.addWidget(self.video_canvas, 1)
+
+        actions = QHBoxLayout()
+        actions.setSpacing(6)
+        self.btn_video_track = QPushButton("开始跟踪", card)
+        self.btn_video_track.setToolTip("框选目标，待画面显示 READY 后请求 RK3588 开始跟踪。自动变焦由板端配置。")
+        self.btn_video_track.clicked.connect(lambda: self._send_video_command("TRACK", "已发送开始跟踪请求"))
+        actions.addWidget(self.btn_video_track)
+        self.btn_clear_roi = QPushButton("清除目标", card)
+        self.btn_clear_roi.setProperty("variant", "ghost")
+        self.btn_clear_roi.clicked.connect(self._clear_roi)
+        actions.addWidget(self.btn_clear_roi)
+        actions.addStretch(1)
+
+        self.btn_video_zoom_in = QPushButton("变焦 +", card)
+        self.btn_video_zoom_out = QPushButton("变焦 −", card)
+        self.btn_video_zoom_stop = QPushButton("停止变焦", card)
+        for button, command in ((self.btn_video_zoom_in, "ZOOM_IN"),
+                                (self.btn_video_zoom_out, "ZOOM_OUT"),
+                                (self.btn_video_zoom_stop, "ZOOM_STOP")):
+            button.setToolTip("手动变焦会暂停 RK3588 自动变焦")
+            button.clicked.connect(lambda _, cmd=command, btn=button: self._send_video_command(
+                cmd, f"已发送视频控制请求 · {btn.text()}"))
+            actions.addWidget(button)
+        actions.addStretch(1)
+
+        self.video_fps_label = QLabel(card)
+        self.video_fps_label.setProperty("monoValue", True)
+        self.video_fps_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.video_fps_label.setMinimumWidth(76)
+        self.video_fps_label.setToolTip("上位机实际显示帧率")
+        actions.addWidget(self.video_fps_label)
+        layout.addLayout(actions)
+        self._reset_video_display()
+
 
         return card
 
@@ -2283,6 +2318,8 @@ class MainWindow(QMainWindow):
         self.current_mode = mode
         is_servo = (mode == "servo")
         self._update_servo_controls_enabled(is_servo)
+        if mode == "tracking" and self.input_video_ip.text().strip() and self.video_worker is None:
+            self._start_video_stream()
         self._sync_hud()
         self.log_info("工作模式 → " + ("伺服控制模式" if is_servo else "RK3588 视觉目标跟踪模式（手动指令已锁定）"))
 
@@ -3301,76 +3338,154 @@ class MainWindow(QMainWindow):
         self.btn_video_cfg.setText("视频源 ▴" if checked else "视频源 ▾")
 
     def _toggle_video_stream(self):
-        if self.video_worker and self.video_worker.isRunning():
+        if self.video_worker is not None:
             self._stop_video_stream()
-            return
-        ip = self.input_video_ip.text().strip()
-        if not ip:
-            self.log_warn("请先输入 RK3588 IP 地址")
-            return
-        if "://" in ip:
-            url = ip
-            host = ip.split("://", 1)[1].split("/", 1)[0].split(":", 1)[0]
         else:
-            host = ip
-            url = f"http://{ip}:{self.spin_video_port.value()}/stream.mjpg"
+            self._start_video_stream()
 
+    def _start_video_stream(self):
+        if self.video_worker is not None:
+            return
+        address = self.input_video_ip.text().strip()
+        url = address if "://" in address else f"http://{address}:{self.spin_video_port.value()}/stream.mjpg"
+        try:
+            parts = urlsplit(url)
+            host = parts.hostname
+            if not host or any(c.isspace() for c in host) or parts.port == 0:
+                raise ValueError
+            if "://" not in address:
+                socket.inet_pton(socket.AF_INET, address)
+        except (ValueError, OSError):
+            self.log_warn("请输入有效的 RK3588 IPv4 地址或完整视频流 URL")
+            self.btn_video_cfg.setChecked(True)
+            return
+
+        self._last_video_error = None
         self.video_board_ip = host
-        self.video_worker = VideoStreamWorker(url, self)
-        self.video_worker.frame_ready.connect(self._on_video_frame)
-        self.video_worker.status_changed.connect(self._on_video_status)
-        self.btn_video_conn.setText("断开视频流")
-        self._set_pill(self.lbl_video_pill, "连接中...", "warn")
-        self.video_worker.start()
-        self.log_info(f"正在连接视频流: {url}")
+        worker = VideoStreamWorker(url, self)
+        self.video_worker = worker
+        worker.frame_ready.connect(self._on_video_frame)
+        worker.status_changed.connect(self._on_video_status)
+        worker.finished.connect(self._video_finished)
+        for control in (self.input_video_ip, self.spin_video_port, self.spin_ctrl_port):
+            control.setEnabled(False)
+        self.btn_video_conn.setText("断开视频")
+        self._set_pill(self.lbl_video_pill, "连接中", "warn")
+        self._sync_hud()
+        worker.start()
+        self.log_info(f"正在连接视频流 · {host}")
 
     def _stop_video_stream(self):
-        if self.video_worker is not None:
-            self.video_worker.stop()
-            self.video_worker.wait(2000)
-            self.video_worker.deleteLater()
-            self.video_worker = None
-        self.btn_video_conn.setText("连接视频流")
-        self.video_canvas.clear_image()
-        self._set_pill(self.lbl_video_pill, "待机画面", "idle")
-        self.log_info("视频流已断开")
+        if self.video_worker is None:
+            return
+        # Stop asynchronously so the serial heartbeat keeps running during a read timeout.
+        self.video_board_ip = None
+        self.video_worker.stop()
+        self.btn_video_conn.setEnabled(False)
+        self._reset_video_display()
+        self._set_pill(self.lbl_video_pill, "断开中", "idle")
+        self._sync_hud()
 
-    def _on_video_frame(self, image):
+    def _video_finished(self):
+        worker = self.sender()
+        worker.deleteLater()
+        if worker is not self.video_worker:
+            return
+        self.video_worker = None
+        self.video_board_ip = None
+        self._reset_video_display()
+        for control in (self.input_video_ip, self.spin_video_port, self.spin_ctrl_port, self.btn_video_conn):
+            control.setEnabled(True)
+        self.btn_video_conn.setText("连接视频")
+        self._set_pill(self.lbl_video_pill, "待机画面", "idle")
+        self._sync_hud()
+        self.log_info("视频流已断开")
+        if self._close_after_video:
+            self.close()
+
+    def _reset_video_display(self):
+        self.latest_video_image = None
+        self.video_canvas.clear_image()
+        self._video_fps_started = None
+        self._video_fps_frames = 0
+        self.video_fps_label.setText("— FPS")
+        self.btn_video_track.setEnabled(False)
+        self.btn_clear_roi.setEnabled(False)
+        self.btn_video_zoom_in.setEnabled(False)
+        self.btn_video_zoom_out.setEnabled(False)
+        self.btn_video_zoom_stop.setEnabled(False)
+
+    def _on_video_frame(self):
+        if self.sender() is not self.video_worker or not self.video_board_ip:
+            return
+        image = self.video_worker.take_latest_frame()
+        if image is None or image.isNull():
+            return
+        first = self.latest_video_image is None
+        self.latest_video_image = image
         self.video_canvas.set_image(image)
-        if self.lbl_video_pill.text() != "视频已连接":
+        now = time.monotonic()
+        if first:
+            self._last_video_error = None
+            self._video_fps_started = now
             self._set_pill(self.lbl_video_pill, "视频已连接", "ok")
+            for button in (self.btn_clear_roi, self.btn_video_zoom_in,
+                           self.btn_video_zoom_out, self.btn_video_zoom_stop):
+                button.setEnabled(True)
+            self._sync_hud()
+            return
+        self._video_fps_frames += 1
+        elapsed = now - self._video_fps_started
+        if elapsed >= 1.0:
+            self.video_fps_label.setText(f"{self._video_fps_frames / elapsed:.1f} FPS")
+            self._video_fps_started = now
+            self._video_fps_frames = 0
 
     def _on_video_status(self, status):
-        self.video_canvas.set_hud_info(
-            "伺服控制" if self.current_mode == "servo" else "视觉目标跟踪",
-            self._active_payloads(),
-            status_text=status,
-        )
+        if self.sender() is not self.video_worker or not self.video_board_ip:
+            return
         if "失败" in status or "缺少" in status:
-            self._set_pill(self.lbl_video_pill, "连接失败", "warn")
+            self._reset_video_display()
+            self._set_pill(self.lbl_video_pill, "重连中" if "重试" in status else "连接失败", "warn")
+            if status != self._last_video_error:
+                self.log_warn(status)
+                self._last_video_error = status
+            self._sync_hud()
 
     def _on_roi_selected(self, roi):
-        if self.video_board_ip:
-            msg = f"ROI,{roi[0]},{roi[1]},{roi[2]},{roi[3]}".encode("ascii")
-            target = (self.video_board_ip, self.spin_ctrl_port.value())
-            try:
-                self.video_udp_sock.sendto(msg, target)
-                self.video_udp_sock.sendto(msg, target)
-            except OSError as exc:
-                self.log_error(f"UDP 发送 ROI 失败: {exc}")
-                return
-        self.log_success(f"已锁定跟踪目标框 ROI: x={roi[0]}, y={roi[1]}, w={roi[2]}, h={roi[3]}")
+        image = self.latest_video_image
+        if image is None or image.isNull():
+            return
+        x, y, width, height = roi
+        coords = (x / image.width(), y / image.height(),
+                  width / image.width(), height / image.height())
+        # Board restores the box in detector coordinates, even for a scaled preview.
+        message = "ROI_N,%d,%d,%d,%d" % tuple(
+            max(0, min(10000, round(v * 10000))) for v in coords
+        )
+        sent = self._send_video_command(message, f"已发送目标框 {roi}，待画面显示 READY 后点击开始跟踪")
+        self.btn_video_track.setEnabled(sent)
+        self._sync_hud()
+
+    def _send_video_command(self, command, description):
+        if not self.video_board_ip or self.latest_video_image is None:
+            return False
+        target = (self.video_board_ip, self.spin_ctrl_port.value())
+        try:
+            payload = command.encode("ascii")
+            for _ in range(2):
+                self.video_udp_sock.sendto(payload, target)
+        except OSError as exc:
+            self.log_error(f"视频控制发送失败 · {exc}")
+            return False
+        self.log_info(description)
+        return True
 
     def _clear_roi(self):
-        self.video_canvas.clear_selection()
-        if self.video_board_ip:
-            target = (self.video_board_ip, self.spin_ctrl_port.value())
-            try:
-                self.video_udp_sock.sendto(b"CLEAR", target)
-                self.video_udp_sock.sendto(b"CLEAR", target)
-            except OSError:
-                pass
-        self.log_info("已清除跟踪目标框")
+        if self._send_video_command("CLEAR", "已发送清除跟踪目标请求"):
+            self.video_canvas.clear_selection()
+            self.btn_video_track.setEnabled(False)
+            self._sync_hud()
 
     # ------------------------------------------------------------------
     # Plotting, Screenshot & Full 53-Column Telemetry CSV Export
@@ -3599,10 +3714,14 @@ class MainWindow(QMainWindow):
         mode_str = "伺服控制" if self.current_mode == "servo" else "视觉目标跟踪"
         if self.vtraj_active:
             status = "虚拟轨迹引导中（20Hz 实时驱动" + ("真实转台" if self.is_connected else "离线仿真") + "）"
-        elif self.video_worker and self.video_worker.isRunning():
-            status = "实时视频流运行中（鼠标拖拽可框选目标 ROI）"
+        elif self.latest_video_image is not None:
+            status = ("目标框已发送 · 在画面中确认跟踪状态" if self.btn_video_track.isEnabled()
+                      else "拖拽框选目标，待画面显示 READY 后点击「开始跟踪」")
+        elif self.video_worker:
+            status = "正在断开视频" if not self.video_board_ip else (
+                "视频中断，正在重连" if self._last_video_error else "正在连接视频流")
         else:
-            status = "未连接视频流（拖拽鼠标可框选 ROI，或开启「虚拟轨迹」引导转台）"
+            status = "连接视频后可拖拽框选目标"
         self.video_canvas.set_hud_info(mode_str, self._active_payloads(), status_text=status)
 
     def _refresh_readouts_and_plot(self):
@@ -3688,6 +3807,11 @@ class MainWindow(QMainWindow):
             self.video_udp_sock.close()
         except OSError:
             pass
+        if self.video_worker is not None:
+            self._close_after_video = True
+            self.setEnabled(False)
+            event.ignore()
+            return
         super().closeEvent(event)
 
 

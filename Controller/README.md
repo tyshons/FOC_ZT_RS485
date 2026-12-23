@@ -14,7 +14,7 @@
 | `DMG474_SP` | ATK-DMG474 水平轴 | `DMG474_SP.hex` |
 | `DMG474_FY` | ATK-DMG474 俯仰轴 | `DMG474_FY.hex` |
 
-构建产物在 `build/MinSizeRel/firmware`。交付固件也放在根目录的 `firmware`，可以用 STM32CubeProgrammer 和 SWD 下载 HEX 文件。
+常规预设的构建产物在 `build/MinSizeRel/firmware`。本次实测的主控镜像存放在 [firmware/uart4](firmware/uart4)，使用 MinSizeRel 编译。原始交付包中的 `firmware/DMF407_Master.hex` 和本次修改前的旧构建仍使用 USART2，重新烧录时请核对路径。
 
 [主控 CubeMX 配置](master_f407/DMF407_Master.ioc) · [从控 CubeMX 配置](slave_g474/DMG474_Slave.ioc)
 
@@ -26,10 +26,20 @@
 |---|---|
 | 电脑 ↔ 主控 | DMF407 的 `USB_TTL`，通过 JP7 连到 USART1（PB6/PB7），115200 8N1。原上位机选择 F407 对应的 COM 口。 |
 | 主控 485 ↔ 两块从控 485 | DMF407 的 CN3 上 RS‑485 A/B，USART3（PB10/PB11），板载自动收发。DMG474 工程当前配置 USART3（PB10/PB11），以对应板卡的原理图或实物验证收发器连线、是否自动收发和端子标记。 |
-| 跟踪源 → 主控 | DMF407 预留串口屏接口上的 USART2（PD5 TX / PD6 RX），115200 8N1。跟踪源 TX 接 PD6 RX 并接信号地，接线前核对电平。 |
+| 跟踪源 → 主控 | ATK 模块接口 CN24，UART4 只接收，115200 8N1。485 转 TTL 模块的 3.3 V 兼容输出 RO 接 PC11（RX），逻辑侧 GND 接主控 GND。PC10 留空。相机 A/B 接转换模块。 |
 | 两台电机和 SSI 编码器 | 两块 DMG474 都使用原水平轴对应的 PWM、ADC1 电流/母线采样和 SPI1 SSI 接线。电机方向、相序和电角度先各自确认。 |
 
 485 采用线形总线。两段线的 A 对 A、B 对 B，中间节点短接到主干。两个物理末端各有一只跨接 A/B 的 120 Ω 终端，已有板载终端可用。接线前单板断电测量，三板接好并断电后跨 A/B 合计约 60 Ω。非隔离接口应按各板要求接信号参考地。
+
+## 相机接收诊断
+
+USART2 已停用。相机帧为 `A5 5A 03 XL XH YL YH SUM 0D 0A`，X、Y 分别为水平和俯仰有符号 16 位小端数。SUM 是从 03 到 YH 五个字节之和的低 8 位。
+
+使用与板上镜像配套的 ELF，通过 SWD 在运行中观察 `tracking_diag`。计数从本次启动开始，比较两次读数的增量。无需使能电机。
+
+- `bytes` 统计主循环读到的字节，`valid_frames` 统计有效帧，`invalid_frames` 统计已识别帧头且收满 10 字节后未通过检查的帧。无帧头的杂字节和未收满的片段不计入坏帧。
+- `rx_errors` 统计 UART 接收错误和软件缓冲区溢出。上位机常规状态帧未增加这些字段。
+- `last_byte_ms` 和 `last_valid_ms` 是最近处理字节和有效帧时的系统毫秒计数。`x` 和 `y` 保留最后一次有效值。仅在已收到有效帧且帧龄小于 150 ms 时数据新鲜。
 
 ## 运行行为
 

@@ -44,6 +44,6 @@ void Legacy_Finish(uint8_t *frame, uint8_t size);
 uint8_t Legacy_ReportSize(uint8_t function);
 LegacyParseResult Legacy_ParseByte(LegacyParser *parser, uint8_t byte, uint32_t now, LegacyCommand *command);
 LegacyParseResult Legacy_ParseIdle(LegacyParser *parser, uint32_t now, LegacyCommand *command);
-bool Legacy_ParseTracking(LegacyParser *parser, uint8_t byte, uint32_t now, int16_t error[2]);
+LegacyParseResult Legacy_ParseTracking(LegacyParser *parser, uint8_t byte, uint32_t now, int16_t error[2]);
 
 #endif

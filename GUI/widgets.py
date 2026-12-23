@@ -1,6 +1,11 @@
 """Custom high-craft widgets for the Dual-Axis Turntable UI."""
 
 import math
+from threading import Lock
+from urllib.parse import urlsplit
+from urllib.request import urlopen
+
+import numpy as np
 from PyQt5.QtCore import Qt, QPointF, QRectF, QThread, pyqtSignal
 from PyQt5.QtGui import (
     QColor, QFont, QImage, QPainter, QPainterPath, QPen, QBrush,
@@ -20,65 +25,106 @@ from protocol import (
 
 
 class VideoStreamWorker(QThread):
-    """Background OpenCV stream receiver for RTSP / HTTP MJPEG / UDP video."""
+    """在后台接收视频，优先直接解码 RK3588 的 HTTP/MJPEG。"""
 
-    frame_ready = pyqtSignal(QImage)
+    frame_ready = pyqtSignal()
     status_changed = pyqtSignal(str)
 
     def __init__(self, stream_url, parent=None):
         super().__init__(parent)
         self.stream_url = str(stream_url).strip()
         self._running = True
+        self._frame_lock = Lock()
+        self._pending_frame = None
 
     def stop(self):
         self._running = False
+
+    def take_latest_frame(self):
+        with self._frame_lock:
+            frame = self._pending_frame
+            self._pending_frame = None
+            return frame
 
     def run(self):
         try:
             import cv2
         except ImportError:
-            self.status_changed.emit("缺少 opencv-python，无法接收视频流")
+            self.status_changed.emit(
+                "缺少opencv-python，无法接收视频"
+            )
             return
 
-        capture = None
-        connected = False
+        url = urlsplit(self.stream_url)
+        read_frames = self._read_capture
+        if url.scheme in ("http", "https") and url.path.lower().endswith((".mjpg", ".mjpeg")):
+            read_frames = self._read_mjpeg
+
         while self._running:
-            if capture is None:
-                self.status_changed.emit(f"正在连接视频流：{self.stream_url}")
-                capture = cv2.VideoCapture()
-                if hasattr(cv2, "CAP_PROP_OPEN_TIMEOUT_MSEC"):
-                    capture.set(cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, 2000)
-                if hasattr(cv2, "CAP_PROP_READ_TIMEOUT_MSEC"):
-                    capture.set(cv2.CAP_PROP_READ_TIMEOUT_MSEC, 1000)
-                capture.open(self.stream_url)
-                capture.set(cv2.CAP_PROP_BUFFERSIZE, 1)
-                if not capture.isOpened():
-                    capture.release()
-                    capture = None
-                    self.status_changed.emit("视频连接失败，1 秒后重试")
+            try:
+                self.status_changed.emit("正在连接视频流")
+                read_frames(cv2)
+            except Exception as exc:
+                if self._running:
+                    self.status_changed.emit(f"视频连接失败：{exc}，正在重试")
                     self.msleep(1000)
+        self.status_changed.emit("视频已断开")
+
+    def _read_mjpeg(self, cv2):
+        with urlopen(self.stream_url, timeout=2) as response:
+            self.status_changed.emit("视频已连接")
+            buffer = b""
+            while self._running:
+                chunk = response.read1(65536)
+                if not chunk:
+                    raise RuntimeError("视频流已断开")
+                buffer += chunk
+                end = buffer.rfind(b"\xff\xd9")
+                if end < 0:
+                    if len(buffer) > 2_000_000:
+                        buffer = buffer[-200_000:]
                     continue
-                connected = True
-                self.status_changed.emit("视频流已连接")
 
-            ok, frame = capture.read()
-            if not ok:
-                capture.release()
-                capture = None
-                connected = False
-                self.status_changed.emit("视频流中断，正在重连...")
-                self.msleep(300)
-                continue
+                # 一次读取到多个完整帧时只解码最新的一帧。
+                start = buffer.rfind(b"\xff\xd8", 0, end)
+                jpeg = buffer[start:end + 2] if start >= 0 else None
+                buffer = buffer[end + 2:]
+                if jpeg is not None:
+                    frame = cv2.imdecode(
+                        np.frombuffer(jpeg, dtype=np.uint8), cv2.IMREAD_COLOR
+                    )
+                    if frame is not None:
+                        self._publish_frame(frame)
 
-            rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-            h, w, ch = rgb.shape
-            image = QImage(rgb.data, w, h, ch * w, QImage.Format_RGB888).copy()
-            self.frame_ready.emit(image)
-
-        if capture is not None:
+    def _read_capture(self, cv2):
+        capture = cv2.VideoCapture()
+        try:
+            # FFmpeg timeout properties must be supplied when opening the stream.
+            params = [cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, 2000,
+                      cv2.CAP_PROP_READ_TIMEOUT_MSEC, 1500]
+            if not capture.open(self.stream_url, cv2.CAP_ANY, params):
+                raise RuntimeError("无法打开视频源")
+            capture.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+            self.status_changed.emit("视频已连接")
+            while self._running:
+                ok, frame = capture.read()
+                if not ok:
+                    raise RuntimeError("视频流已断开")
+                self._publish_frame(frame)
+        finally:
             capture.release()
-        if connected:
-            self.status_changed.emit("视频流已断开")
+
+    def _publish_frame(self, frame):
+        height, width, _ = frame.shape
+        image = QImage(
+            frame.data, width, height, frame.strides[0], QImage.Format_BGR888
+        ).copy()
+        with self._frame_lock:
+            notify = self._pending_frame is None
+            self._pending_frame = image
+        # 界面繁忙时只保留最新帧，避免旧帧持续排队。
+        if notify:
+            self.frame_ready.emit()
 
 
 class DualAxisAttitudeWidget(QWidget):
@@ -202,7 +248,6 @@ class SmartVideoCanvas(QLabel):
         self._display_rect = None
         self._drag_start = None
         self._drag_end = None
-        self._active_roi = None
 
         # Optional Virtual Trajectory overlay (OFF by default; works on both standby & live video!)
         self._virtual_enabled = False
@@ -212,7 +257,7 @@ class SmartVideoCanvas(QLabel):
 
         self._mode_label = "伺服控制"
         self._payload_tags = ["可见光"]
-        self._status_text = "未连接视频流（拖拽鼠标可框选 ROI，或开启「虚拟轨迹」引导转台）"
+        self._status_text = "连接视频后可拖拽框选目标"
         self.setMinimumSize(460, 270)
         self.setAlignment(Qt.AlignCenter)
         self.setMouseTracking(True)
@@ -238,6 +283,8 @@ class SmartVideoCanvas(QLabel):
         self.update()
 
     def set_image(self, image):
+        if self._image is None or self._image.size() != image.size():
+            self.clear_selection()
         self._image = image
         self._update_pixmap()
 
@@ -245,10 +292,9 @@ class SmartVideoCanvas(QLabel):
         self._image = None
         self._display_rect = None
         self.clear()
-        self.update()
+        self.clear_selection()
 
     def clear_selection(self):
-        self._active_roi = None
         self._drag_start = None
         self._drag_end = None
         self.update()
@@ -275,54 +321,55 @@ class SmartVideoCanvas(QLabel):
             return self._display_rect
         return self.rect().adjusted(6, 6, -6, -6)
 
-    def _to_source_roi(self, widget_rect):
-        """Convert widget rectangle to original video pixel coordinates when live video is active."""
-        if self._image is not None and self._display_rect is not None and self._display_rect.width() > 0:
-            dr = self._display_rect
-            iw, ih = self._image.width(), self._image.height()
-            x1 = round((widget_rect.left() - dr.left()) * iw / dr.width())
-            y1 = round((widget_rect.top() - dr.top()) * ih / dr.height())
-            w = round(widget_rect.width() * iw / dr.width())
-            h = round(widget_rect.height() * ih / dr.height())
-            x1 = max(0, min(iw - 1, x1))
-            y1 = max(0, min(ih - 1, y1))
-            return (int(x1), int(y1), int(max(1, w)), int(max(1, h)))
-        return (
-            int(widget_rect.left()),
-            int(widget_rect.top()),
-            int(widget_rect.width()),
-            int(widget_rect.height()),
-        )
+    def _image_point(self, point):
+        if self._image is None or self._display_rect is None:
+            return None
+        rect = self._display_rect
+        x = min(max(point.x(), rect.left()), rect.right())
+        y = min(max(point.y(), rect.top()), rect.bottom())
+        ix = round((x - rect.left()) * self._image.width() / rect.width())
+        iy = round((y - rect.top()) * self._image.height() / rect.height())
+        return (max(0, min(self._image.width() - 1, ix)),
+                max(0, min(self._image.height() - 1, iy)))
+
+    def _widget_point(self, image_point):
+        if self._image is None or self._display_rect is None:
+            return None
+        rect = self._display_rect
+        return (rect.left() + round(image_point[0] * rect.width() / self._image.width()),
+                rect.top() + round(image_point[1] * rect.height() / self._image.height()))
 
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
-            area = self._active_area()
-            if area.contains(event.pos()):
-                self._drag_start = event.pos()
-                self._drag_end = event.pos()
+            if self._display_rect is None or not self._display_rect.contains(event.pos()):
+                return
+            point = self._image_point(event.pos())
+            if point is not None:
+                self._drag_start = point
+                self._drag_end = point
                 self.update()
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event):
         if self._drag_start is not None:
-            area = self._active_area()
-            x = min(max(event.pos().x(), area.left()), area.right())
-            y = min(max(event.pos().y(), area.top()), area.bottom())
-            self._drag_end = QPointF(x, y).toPoint()
-            self.update()
+            point = self._image_point(event.pos())
+            if point is not None:
+                self._drag_end = point
+                self.update()
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event):
         if event.button() == Qt.LeftButton and self._drag_start is not None:
-            p1, p2 = self._drag_start, self._drag_end or event.pos()
-            left, top = min(p1.x(), p2.x()), min(p1.y(), p2.y())
-            width, height = abs(p2.x() - p1.x()), abs(p2.y() - p1.y())
+            point = self._image_point(event.pos()) or self._drag_end
+            self._drag_end = point
+            x1, y1 = self._drag_start
+            x2, y2 = self._drag_end
+            left, top = min(x1, x2), min(y1, y2)
+            width, height = abs(x2 - x1), abs(y2 - y1)
             self._drag_start = None
             self._drag_end = None
             if width >= 8 and height >= 8:
-                wrect = QRectF(left, top, width, height)
-                self._active_roi = wrect if self._image is None else None
-                self.roi_selected.emit(self._to_source_roi(wrect))
+                self.roi_selected.emit((left, top, width, height))
             self.update()
         super().mouseReleaseEvent(event)
 
@@ -409,24 +456,13 @@ class SmartVideoCanvas(QLabel):
         painter.setPen(QColor("#94A3B8" if self._image is not None else "#64748B"))
         painter.drawText(QRectF(20, h - 28, w - 40, 18), Qt.AlignLeft | Qt.AlignVCenter, self._status_text)
 
-        # Active ROI or Dragging ROI
+        # The RK3588 draws the accepted box in the live stream.
         if self._drag_start is not None and self._drag_end is not None:
-            r = QRectF(self._drag_start, self._drag_end).normalized()
+            r = QRectF(QPointF(*self._widget_point(self._drag_start)),
+                       QPointF(*self._widget_point(self._drag_end))).normalized()
             painter.setPen(QPen(QColor("#38BDF8"), 2.0, Qt.DashLine))
             painter.setBrush(QColor(56, 189, 248, 30))
             painter.drawRect(r)
-        elif self._active_roi is not None:
-            painter.setPen(QPen(QColor("#22C55E"), 2.0))
-            painter.setBrush(QColor(34, 197, 94, 24))
-            painter.drawRect(self._active_roi)
-            painter.setFont(QFont("Consolas", 8, QFont.Bold))
-            painter.setPen(QColor("#86EFAC"))
-            painter.drawText(
-                QRectF(self._active_roi.left(), self._active_roi.top() - 16, 120, 14),
-                Qt.AlignLeft | Qt.AlignVCenter,
-                "ROI LOCKED",
-            )
-
         # Subtle outer border
         painter.setPen(QPen(QColor("#263445"), 1.0))
         painter.setBrush(Qt.NoBrush)

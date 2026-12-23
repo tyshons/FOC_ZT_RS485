@@ -17,7 +17,7 @@ typedef struct {
 
 static UartReceive ports[PORT_COUNT] = {
     [PORT_HOST] = {.uart = &huart1},
-    [PORT_TRACK] = {.uart = &huart2},
+    [PORT_TRACK] = {.uart = &huart4},
     [PORT_BUS] = {.uart = &huart3},
 };
 

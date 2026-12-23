@@ -43,6 +43,7 @@ static Job jobs[JOB_LIMIT];
 static uint8_t job_count;
 static LegacyParser host_parser;
 static LegacyParser tracking_parser;
+volatile TrackingDiagnostics tracking_diag;
 static LegacyCommand host_command;
 static RsParser bus_parser;
 static RsPacket incoming;
@@ -317,12 +318,22 @@ static void service_host(uint32_t now)
     }
     accept_parsed(Legacy_ParseIdle(&host_parser, now, &host_command));
     for (uint16_t i = 0; i < MAX_RX_PER_TASK && MasterIo_GetByte(PORT_TRACK, &byte); ++i) {
-        if (Legacy_ParseTracking(&tracking_parser, byte, now, tracking_error)) {
+        ++tracking_diag.bytes;
+        tracking_diag.last_byte_ms = now;
+        const LegacyParseResult result = Legacy_ParseTracking(&tracking_parser, byte, now, tracking_error);
+        if (result == TT_PARSE_COMMAND) {
             ++tracking_sequence;
             tracking_received = true;
             tracking_ms = now;
+            tracking_diag.x = tracking_error[AXIS_SP];
+            tracking_diag.y = tracking_error[AXIS_FY];
+            tracking_diag.last_valid_ms = now;
+            ++tracking_diag.valid_frames;
+        } else if (result == TT_PARSE_INVALID) {
+            ++tracking_diag.invalid_frames;
         }
     }
+    tracking_diag.rx_errors = MasterIo_RxErrors(PORT_TRACK);
 }
 
 static bool adc_recalibration(const LegacyCommand *command)
